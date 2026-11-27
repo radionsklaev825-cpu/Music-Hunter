@@ -1,53 +1,102 @@
 
 import asyncio
 import os
+import tempfile
 
-from aiogram import Bot, Dispatcher, types
+from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import CommandStart
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from shazamio import Shazam
 
 TOKEN = os.getenv("BOT_TOKEN")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
+shazam = Shazam()
 
 
 @dp.message(CommandStart())
 async def start(message: types.Message):
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="🔎 Найти песню",
-            callback_data="search"
-        )]
-    ])
-
     await message.answer(
-        "🎵 Добро пожаловать в Music Hunter!\n\n"
-        "Я помогу найти музыку по названию и исполнителю.",
-        reply_markup=keyboard
+        "🎵 Music Hunter\n\n"
+        "Я умею:\n"
+        "🔎 Искать песни по названию\n"
+        "🎤 Распознавать музыку по аудио\n\n"
+        "Отправь название песни или аудио!"
     )
 
 
-@dp.callback_query(lambda c: c.data == "search")
-async def search(callback: types.CallbackQuery):
-    await callback.message.answer(
-        "✍️ Напиши название песни и исполнителя.\n\n"
-        "Например: The Weeknd - Starboy"
-    )
-    await callback.answer()
+@dp.message(F.text)
+async def search_music(message: types.Message):
+    query = message.text.strip()
 
-
-@dp.message()
-async def find_music(message: types.Message):
-    query = message.text
-
-    if not query:
+    if query.startswith("/"):
         return
 
-    await message.answer(
-        f"🔎 Ищу музыку: {query}\n\n"
-        "Музыкальный поиск скоро будет подключён!"
+    await message.answer(f"🔎 Ищу: {query}")
+
+    try:
+        result = await shazam.search_track(query)
+
+        tracks = result.get("tracks", {}).get("hits", [])
+
+        if not tracks:
+            await message.answer("❌ Песня не найдена.")
+            return
+
+        track = tracks[0]["track"]
+
+        await message.answer(
+            f"🎵 {track['title']}\n"
+            f"👤 {track['subtitle']}\n\n"
+            "Найдено через Shazam!"
+        )
+
+    except Exception as e:
+        await message.answer(f"Ошибка поиска: {e}")
+
+
+@dp.message(F.audio | F.voice)
+async def recognize_music(message: types.Message):
+    status = await message.answer("🎧 Распознаю музыку...")
+
+    file_id = (
+        message.audio.file_id
+        if message.audio
+        else message.voice.file_id
     )
+
+    try:
+        telegram_file = await bot.get_file(file_id)
+
+        with tempfile.NamedTemporaryFile(
+            suffix=".audio",
+            delete=False
+        ) as temp:
+            await bot.download_file(
+                telegram_file.file_path,
+                destination=temp.name
+            )
+            temp_path = temp.name
+
+        try:
+            result = await shazam.recognize(temp_path)
+        finally:
+            os.remove(temp_path)
+
+        track = result.get("track")
+
+        if not track:
+            await status.edit_text("❌ Не удалось распознать песню.")
+            return
+
+        await status.edit_text(
+            f"🎵 {track['title']}\n"
+            f"👤 {track['subtitle']}\n\n"
+            "✅ Музыка распознана!"
+        )
+
+    except Exception as e:
+        await status.edit_text(f"Ошибка распознавания: {e}")
 
 
 async def main():
