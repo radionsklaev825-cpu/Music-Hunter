@@ -1,4 +1,3 @@
-
 import asyncio
 import os
 import tempfile
@@ -9,14 +8,10 @@ from aiogram.filters import CommandStart
 from shazamio import Shazam
 
 TOKEN = os.getenv("BOT_TOKEN")
-
-bot = Bot(token=TOKEN)
 dp = Dispatcher()
-
 shazam_client = None
 
 
-# Главное меню
 @dp.message(CommandStart())
 async def start(message: types.Message):
     await message.answer(
@@ -28,23 +23,17 @@ async def start(message: types.Message):
     )
 
 
-# Поиск по названию
 @dp.message(F.text)
 async def search_music(message: types.Message):
-    query = message.text.strip()
+    query = (message.text or "").strip()
 
-    if query.startswith("/"):
+    if not query or query.startswith("/"):
         return
 
-    status = await message.answer(
-        f"🔎 Ищу музыку: {query}..."
-    )
+    status = await message.answer(f"🔎 Ищу музыку: {query}...")
 
     try:
-        tracks = await shazam_client.search_tracks_via_itunes(
-            query,
-            limit=5
-        )
+        tracks = await shazam_client.search_tracks_via_itunes(query, limit=5)
 
         if not tracks:
             await status.edit_text(
@@ -53,7 +42,6 @@ async def search_music(message: types.Message):
             return
 
         result = "🎵 РЕЗУЛЬТАТЫ ПОИСКА\n\n"
-
         for number, track in enumerate(tracks, 1):
             result += (
                 f"{number}. 🎵 {track.title}\n"
@@ -63,23 +51,13 @@ async def search_music(message: types.Message):
         await status.edit_text(result)
 
     except Exception as error:
-        print(f"Search error: {error}")
-        await status.edit_text(
-            "⚠️ Ошибка поиска. Попробуй ещё раз."
-        )
+        print(f"Search error: {type(error).__name__}: {error}")
+        await status.edit_text("⚠️ Ошибка поиска. Попробуй ещё раз.")
 
 
-# Распознавание аудио
 @dp.message(F.audio | F.voice | F.document)
 async def recognize_music(message: types.Message):
-
-    global shazam_client
-
-    audio_file = (
-        message.audio
-        or message.voice
-        or message.document
-    )
+    audio_file = message.audio or message.voice or message.document
 
     if not audio_file:
         return
@@ -87,21 +65,14 @@ async def recognize_music(message: types.Message):
     if message.document:
         mime = message.document.mime_type or ""
         if not mime.startswith("audio/"):
-            await message.answer(
-                "❌ Отправь именно аудиофайл."
-            )
+            await message.answer("❌ Отправь именно аудиофайл.")
             return
 
-    status = await message.answer(
-        "🎧 Слушаю и распознаю музыку..."
-    )
-
+    status = await message.answer("🎧 Слушаю и распознаю музыку...")
     temp_path = None
 
     try:
-        telegram_file = await bot.get_file(
-            audio_file.file_id
-        )
+        telegram_file = await message.bot.get_file(audio_file.file_id)
 
         suffix = (
             Path(getattr(audio_file, "file_name", "") or "").suffix
@@ -110,20 +81,16 @@ async def recognize_music(message: types.Message):
         )
 
         with tempfile.NamedTemporaryFile(
-            suffix=suffix,
-            delete=False
+            suffix=suffix, delete=False
         ) as temp:
             temp_path = temp.name
 
-        await bot.download_file(
+        await message.bot.download_file(
             telegram_file.file_path,
-            destination=temp_path
+            destination=temp_path,
         )
 
-        result = await shazam_client.recognize(
-            temp_path
-        )
-
+        result = await shazam_client.recognize(temp_path)
         track = result.track
 
         if not track:
@@ -140,7 +107,7 @@ async def recognize_music(message: types.Message):
         )
 
     except Exception as error:
-        print(f"Recognition error: {error}")
+        print(f"Recognition error: {type(error).__name__}: {error}")
         await status.edit_text(
             "⚠️ Ошибка распознавания.\n"
             "Попробуй отправить аудио ещё раз."
@@ -151,24 +118,21 @@ async def recognize_music(message: types.Message):
             os.remove(temp_path)
 
 
-# Запуск бота
 async def main():
-
     global shazam_client
 
     if not TOKEN:
-        raise ValueError("BOT_TOKEN не найден!")
+        raise RuntimeError(
+            "Переменная BOT_TOKEN не задана. "
+            "Добавь токен в Secrets репозитория GitHub."
+        )
 
-    async with Shazam() as client:
-        shazam_client = client
-
-        print("Music Hunter запущен!")
-
-        await dp.start_polling(bot)
+    async with Bot(token=TOKEN) as bot:
+        async with Shazam() as client:
+            shazam_client = client
+            print("Music Hunter запущен!")
+            await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    finally:
-        asyncio.run(bot.session.close())
+    asyncio.run(main())
